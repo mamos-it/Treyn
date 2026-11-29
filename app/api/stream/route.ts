@@ -1,4 +1,5 @@
 import { pool } from "@/lib/db";
+import { isDemo } from "@/lib/demo";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const encoder = new TextEncoder();
@@ -7,6 +8,7 @@ export async function GET(request: Request) {
       let last = "";
       const tick = async () => {
         if (request.signal.aborted) { clearInterval(timer); try { controller.close(); } catch {} return; }
+        if (isDemo()) { controller.enqueue(encoder.encode(`event: update\ndata: {"version":"${Date.now()}"}\n\n`)); return; }
         try {
           const {rows} = await pool.query("SELECT coalesce(max(updated_at)::text,'') AS version FROM live_trains");
           const version = rows[0].version;

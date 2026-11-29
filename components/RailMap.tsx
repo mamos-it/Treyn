@@ -3,7 +3,8 @@ import { useEffect,useRef,useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource,Map as MapLibre,Marker } from "maplibre-gl";
 import * as THREE from "three";
-import {createTrainModel,disposeTrainModel,mapModelRotation,trainFamily} from "@/lib/train3d";
+import {motion} from "motion/react";
+import {createTrainModel,disposeTrainModel,mapModelRotation,trainLivery,type TrainLivery} from "@/lib/train3d";
 import {buildRailIndex,matchOrderedRoute,matchRail,type RailLine} from "@/lib/rail-alignment";
 
 export type Train={id:string;operator:string;train_number:string;category:string;origin:string;destination:string;
@@ -14,32 +15,72 @@ type FeatureCollection={type:"FeatureCollection";features:unknown[]};
 type Detail={id?:string;route?:{type:string;coordinates:number[][]|number[][][]}|null;uncertainty_m?:number|null;lon?:number|null;lat?:number|null};
 const empty:FeatureCollection={type:"FeatureCollection",features:[]};
 type Motion={from:[number,number];to:[number,number];fromBearing:number;toBearing:number;start:number;duration:number;observedAt:number};
-function color(t:Train){return t.status==="canceled"?"gray":(t.delay_seconds??0)>=900?"red":(t.delay_seconds??0)>=300?"amber":"green"}
-type TrainFamily="av"|"intercity"|"regionale";
-function family(t:Train):TrainFamily {
-  return trainFamily(t.category,t.operator);
-}
-function trainIcon(fill:string,kind:TrainFamily):ImageData {
-  const c=document.createElement("canvas");c.width=64;c.height=100;
-  const x=c.getContext("2d")!;x.scale(2,2);
-  // All silhouettes are a single vehicle pointing up. Nose lengths distinguish service types.
-  x.shadowColor="#14342d55";x.shadowBlur=4;x.shadowOffsetY=2;
-  x.fillStyle=fill;x.strokeStyle="#fff";x.lineWidth=3;x.lineJoin="round";x.beginPath();
-  if(kind==="av"){
-    x.moveTo(16,1);x.bezierCurveTo(20,4,24,11,26,21);x.lineTo(26,44);x.quadraticCurveTo(26,48,22,48);x.lineTo(10,48);x.quadraticCurveTo(6,48,6,44);x.lineTo(6,21);x.bezierCurveTo(8,11,12,4,16,1);
-  }else if(kind==="intercity"){
-    x.moveTo(16,3);x.lineTo(25,13);x.lineTo(25,42);x.quadraticCurveTo(25,46,21,46);x.lineTo(11,46);x.quadraticCurveTo(7,46,7,42);x.lineTo(7,13);
-  }else{
-    x.moveTo(16,5);x.lineTo(27,13);x.lineTo(27,37);x.quadraticCurveTo(27,42,22,42);x.lineTo(10,42);x.quadraticCurveTo(5,42,5,37);x.lineTo(5,13);
+export type MapTheme="light"|"dark";
+const PALETTE={
+  light:{sea:"#e7eaee",neighbor:"#efefed",neighborCoast:"#d6d7d9",land:"#fbfbfa",coast:"#b9bcc2",railHalo:"#ffffff",rail:"#9aa0a8",
+    route:"#1f4fbf",uncertainty:"#1f4fbf",cityDot:"#6f737a",cityStroke:"#fbfbfa",cluster:"#1a1a19",clusterText:"#ffffff",clusterStroke:"#ffffff",
+    station:"#1d4596",stationStroke:"#ffffff",stationHalo:"#ffffff",halo:"#ffffff",works:"#c68016",disruption:"#d9443a",
+    iconStroke:"#ffffff",iconShadow:"rgba(0,0,0,.28)",windshield:"#1a1a19",nose:"#ffffff",stripe:"rgba(255,255,255,.75)",
+    trains:{green:"#1f9d55",amber:"#d99a22",red:"#d9443a",gray:"#8d9099"}},
+  dark:{sea:"#0b0d11",neighbor:"#121419",neighborCoast:"#20232a",land:"#1d2128",coast:"#3a404b",railHalo:"#0b0d11",rail:"#6d7482",
+    route:"#7aa2ff",uncertainty:"#7aa2ff",cityDot:"#80858f",cityStroke:"#1d2128",cluster:"#ecedf0",clusterText:"#0b0c0f",clusterStroke:"#181b21",
+    station:"#244fa8",stationStroke:"#ecedf0",stationHalo:"#181b21",halo:"#181b21",works:"#f0b44a",disruption:"#ff6b62",
+    iconStroke:"#0f1115",iconShadow:"rgba(0,0,0,.6)",windshield:"#0b0c0f",nose:"#ffffff",stripe:"rgba(255,255,255,.7)",
+    trains:{green:"#4cc38a",amber:"#f0b44a",red:"#ff6b62",gray:"#6f7480"}},
+} as const;
+type Palette=(typeof PALETTE)[MapTheme];
+function paintMap(m:MapLibre,p:Palette){
+  const set=(layer:string,prop:string,value:unknown)=>{if(m.getLayer(layer))m.setPaintProperty(layer,prop as never,value as never)};
+  set("background","background-color",p.sea);
+  set("neighbor-land","fill-color",p.neighbor);set("neighbor-coast","line-color",p.neighborCoast);
+  set("italy-land","fill-color",p.land);set("italy-coast","line-color",p.coast);
+  set("rail-halo","line-color",p.railHalo);set("rail","line-color",p.rail);
+  set("incident-lines","line-color",["case",["==",["get","kind"],"works"],p.works,p.disruption]);
+  set("selected-route","line-color",p.route);
+  set("uncertainty","fill-color",p.uncertainty);set("uncertainty-edge","line-color",p.uncertainty);
+  set("city-dots","circle-color",p.cityDot);set("city-dots","circle-stroke-color",p.cityStroke);
+  set("clusters","circle-color",p.cluster);set("clusters","circle-stroke-color",p.clusterStroke);set("cluster-count","text-color",p.clusterText);
+  set("selected-train-halo","circle-color",p.halo);set("selected-train-halo","circle-stroke-color",p.route);
+  set("busy-station-halo","circle-color",p.stationHalo);set("busy-station","circle-color",p.station);set("busy-station","circle-stroke-color",p.stationStroke);
+  for(const kind of LIVERIES)for(const [name,fill] of Object.entries(p.trains)){
+    const id=`train-${kind}-${name}`,img=trainIcon(fill,kind,p);
+    if(m.hasImage(id))m.updateImage(id,img);else m.addImage(id,img,{pixelRatio:2});
   }
-  x.closePath();x.fill();x.stroke();x.shadowColor="transparent";
-  // The white nose highlight and dark windshield keep the heading readable at map scale.
-  x.fillStyle="#fafffa";x.beginPath();x.moveTo(16,kind==="av"?5:kind==="intercity"?7:9);x.lineTo(20,kind==="av"?15:16);x.lineTo(12,kind==="av"?15:16);x.closePath();x.fill();
-  x.fillStyle="#173c37";x.beginPath();x.roundRect(kind==="regionale"?8:10,kind==="av"?19:18,kind==="regionale"?16:12,kind==="av"?7:6,2);x.fill();
-  x.fillStyle="#d8e6dd";x.fillRect(11,kind==="regionale"?29:32,10,2);
-  if(kind==="av"){x.fillStyle="#fff";x.fillRect(13,28,6,2)}
-  if(kind==="intercity"){x.fillStyle="#fff";x.fillRect(9,29,3,5);x.fillRect(20,29,3,5)}
-  return x.getImageData(0,0,64,100);
+}
+function color(t:Train){return t.status==="canceled"?"gray":(t.delay_seconds??0)>=900?"red":(t.delay_seconds??0)>=300?"amber":"green"}
+const LIVERIES=["frecciarossa","frecciargento","italo","intercity","regionale","sta"] as const;
+function livery(t:Train):TrainLivery{return trainLivery(t.category,t.operator)}
+// Top-down livery: body, nose accent, roof line. Nose lengths follow the real rolling stock.
+const TOP:Record<TrainLivery,{body:string;nose:string;roof:string;band?:string;noseLen:number;tip:number}>={
+  frecciarossa:{body:"#d7dade",nose:"#c8102e",roof:"#9a9fa7",band:"#c8102e",noseLen:15,tip:1.6},
+  frecciargento:{body:"#d7dade",nose:"#8e9298",roof:"#9a9fa7",band:"#c8102e",noseLen:11,tip:2.4},
+  italo:{body:"#a3132c",nose:"#a3132c",roof:"#3d4047",band:"#c9a24a",noseLen:10,tip:3.4},
+  intercity:{body:"#eef0f2",nose:"#4a4f57",roof:"#9a9fa7",band:"#1d4596",noseLen:3,tip:8},
+  regionale:{body:"#f1f2f3",nose:"#1d9a5b",roof:"#b9bdc3",band:"#1d9a5b",noseLen:5,tip:6.5},
+  sta:{body:"#f1f2f3",nose:"#4a4f57",roof:"#b9bdc3",band:"#7fb241",noseLen:5,tip:6},
+};
+function trainIcon(status:string,kind:TrainLivery,p:Palette=PALETTE.light):ImageData {
+  const S=2,W=17,H=66,c=document.createElement("canvas");c.width=W*S;c.height=H*S;
+  const x=c.getContext("2d")!;x.scale(S,S);x.lineJoin="round";
+  const l=TOP[kind],cx=W/2,half=5.5,head=3,headEnd=35,tail=37,end=H-3;
+  const headPath=()=>{x.beginPath();x.moveTo(cx-l.tip/2,head);x.lineTo(cx+l.tip/2,head);
+    x.bezierCurveTo(cx+half*0.95,head+l.noseLen*0.35,cx+half,head+l.noseLen*0.8,cx+half,head+l.noseLen);
+    x.lineTo(cx+half,headEnd-1.5);x.quadraticCurveTo(cx+half,headEnd,cx+half-1.5,headEnd);x.lineTo(cx-half+1.5,headEnd);x.quadraticCurveTo(cx-half,headEnd,cx-half,headEnd-1.5);
+    x.lineTo(cx-half,head+l.noseLen);x.bezierCurveTo(cx-half,head+l.noseLen*0.8,cx-half*0.95,head+l.noseLen*0.35,cx-l.tip/2,head);x.closePath()};
+  const carPath=()=>{x.beginPath();x.roundRect(cx-half,tail,half*2,end-tail,1.8)};
+  // Status outline (delay color) drawn first, under the body, with a soft shadow for lift.
+  x.shadowColor=p.iconShadow;x.shadowBlur=3;x.shadowOffsetY=1;
+  x.strokeStyle=status;x.lineWidth=4;headPath();x.stroke();carPath();x.stroke();x.shadowColor="transparent";
+  x.fillStyle=l.body;headPath();x.fill();carPath();x.fill();
+  // Nose accent, clipped to the head shape.
+  x.save();headPath();x.clip();x.fillStyle=l.nose;x.fillRect(0,0,W,head+l.noseLen*0.62);
+  // Windscreen: a dark arc across the cab.
+  x.fillStyle=p.windshield;x.beginPath();x.ellipse(cx,head+l.noseLen*0.72+1.4,half*0.82,1.6,0,0,Math.PI*2);x.fill();x.restore();
+  // Roof line with a pantograph mark, and the livery band along both sides.
+  x.fillStyle=l.roof;x.fillRect(cx-1.6,head+l.noseLen+2.5,3.2,headEnd-head-l.noseLen-4);x.fillRect(cx-1.6,tail+2,3.2,end-tail-4);
+  x.strokeStyle=p.windshield;x.lineWidth=0.8;x.beginPath();x.moveTo(cx-2.6,headEnd-9);x.lineTo(cx+2.6,headEnd-7);x.stroke();
+  if(l.band){x.fillStyle=l.band;for(const side of [-1,1]){x.fillRect(cx+side*half-(side>0?1.2:0),head+l.noseLen,1.2,headEnd-head-l.noseLen-1);x.fillRect(cx+side*half-(side>0?1.2:0),tail+1,1.2,end-tail-2)}}
+  return x.getImageData(0,0,W*S,H*S);
 }
 function interpolate(a:number,b:number,t:number){return a+(b-a)*t}
 function interpolateBearing(a:number,b:number,t:number){return (a+(((b-a+540)%360)-180)*t+360)%360}
@@ -88,8 +129,8 @@ function trainsGeojson(trains:Train[],motion?:Map<string,Motion>,now=0,selected:
       ??(railIndex?matchRail(railIndex,raw,rawBearing):null);
     const [lon,lat]=matched?.point??raw;
     const bearing=matched?.bearing??rawBearing;
-    return {type:"Feature",id:t.id,properties:{id:t.id,operator:t.operator,icon:`train-${family(t)}-${color(t)}`,
-      bearing,selected:t.id===selected?1:0,kind:t.position_kind,trackAligned:matched?1:0},geometry:{type:"Point",coordinates:[lon,lat]}};
+    return {type:"Feature",id:t.id,properties:{id:t.id,operator:t.operator,icon:`train-${livery(t)}-${color(t)}`,
+      bearing,selected:t.id===selected?1:0,kind:t.position_kind,arrived:t.status==="arrived"?1:0,trackAligned:matched?1:0},geometry:{type:"Point",coordinates:[lon,lat]}};
   })};
 }
 function uncertaintyCircle(lon:number,lat:number,meters:number):FeatureCollection {
@@ -109,10 +150,11 @@ function showDetail(m:MapLibre,detail:Detail|null,selected:string|null,trains:Tr
       m.easeTo({center:matched?.point??[t.lon,t.lat],offset:window.innerWidth<=700?[0,-255]:[-190,0],zoom:Math.max(m.getZoom(),m.getPitch()>=30?10.5:8),duration:500});}}
 }
 
-export default function RailMap({trains,stations,network,incidents,selected,detail,onSelect,onStationSelect,onIncidentSelect,onBounds}:{trains:Train[];stations:StationGroup[];
+export default function RailMap({theme="light",trains,stations,network,incidents,selected,detail,onSelect,onStationSelect,onIncidentSelect,onBounds}:{theme?:MapTheme;trains:Train[];stations:StationGroup[];
   network:FeatureCollection;incidents:FeatureCollection;selected:string|null;
   detail:Detail|null;onSelect:(id:string)=>void;onStationSelect:(station:StationGroup)=>void;onIncidentSelect:(id:string)=>void;onBounds:(bbox:string,zoom:number)=>void}) {
   const div=useRef<HTMLDivElement>(null);
+  const themeRef=useRef<MapTheme>(theme);themeRef.current=theme;
   const map=useRef<MapLibre|null>(null);
   const cityMarkers=useRef<Array<{marker:Marker;major:boolean}>>([]);
   const trainsRef=useRef(trains),motionRef=useRef(new Map<string,Motion>());
@@ -133,11 +175,12 @@ export default function RailMap({trains,stations,network,incidents,selected,deta
     const mobile=window.innerWidth<=700;
     const m=new maplibregl.Map({container:div.current,center:mobile?[12.5,42]:[12.45,41.8],zoom:mobile?4.35:4.95,
       minZoom:4,maxZoom:14,maxPitch:60,attributionControl:false,
-      style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#dce9ec"}}]}});
+      style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":PALETTE[themeRef.current].sea}}]}});
     map.current=m;
     m.addControl(new maplibregl.NavigationControl({showCompass:false}),"bottom-right");
     m.addControl(new maplibregl.AttributionControl({compact:true,customAttribution:"© OpenStreetMap contributors · Natural Earth · GeoNames · BusOne · RFI"}),"bottom-right");
     m.on("load",()=>{
+      if(mobile)div.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       m.addSource("neighbor-land",{type:"geojson",data:"/data/neighbor-land.geojson"});
       m.addLayer({id:"neighbor-land",type:"fill",source:"neighbor-land",paint:{"fill-color":"#e4e9e4","fill-opacity":0.9}});
       m.addLayer({id:"neighbor-coast",type:"line",source:"neighbor-land",paint:{"line-color":"#becfc8","line-width":0.8}});
@@ -146,7 +189,7 @@ export default function RailMap({trains,stations,network,incidents,selected,deta
       m.addLayer({id:"italy-coast",type:"line",source:"italy-land",paint:{"line-color":"#94aaa0","line-width":["interpolate",["linear"],["zoom"],5,1.1,10,2]}});
       m.addSource("network",{type:"geojson",data:empty as never});
       m.addLayer({id:"rail-halo",type:"line",source:"network",paint:{"line-color":"#fffdf5","line-width":["interpolate",["linear"],["zoom"],6,1.2,10,2.5],"line-opacity":["interpolate",["linear"],["zoom"],6,0.25,10,0.5]}});
-      m.addLayer({id:"rail",type:"line",source:"network",paint:{"line-color":"#8ba79c","line-width":["interpolate",["linear"],["zoom"],6,0.45,10,1.15],"line-opacity":["interpolate",["linear"],["zoom"],6,0.32,10,0.6]}});
+      m.addLayer({id:"rail",type:"line",source:"network",paint:{"line-color":"#8ba79c","line-width":["interpolate",["linear"],["zoom"],6,0.7,10,1.6,13,2.4],"line-opacity":["interpolate",["linear"],["zoom"],6,0.55,10,0.85]}});
       m.addSource("incident-lines",{type:"geojson",data:empty as never});
       m.addLayer({id:"incident-lines",type:"line",source:"incident-lines",paint:{"line-color":["case",["==",["get","kind"],"works"],"#c29545","#ce6c4b"],"line-width":3,"line-opacity":0.8,"line-dasharray":[2,1]}});
       m.addSource("selected-route",{type:"geojson",data:empty as never});
@@ -175,26 +218,25 @@ export default function RailMap({trains,stations,network,incidents,selected,deta
         m.on("zoom",visibility);visibility();
       }).catch(()=>{});
       m.addSource("train-points",{type:"geojson",data:empty as never,cluster:true,clusterRadius:45,clusterMaxZoom:7});
-      m.addLayer({id:"clusters",type:"circle",source:"train-points",filter:["has","point_count"],
+      m.addLayer({id:"clusters",type:"circle",source:"train-points",maxzoom:7.3,filter:["has","point_count"],
         paint:{"circle-color":"#163b36","circle-radius":["step",["get","point_count"],15,25,20,100,27],"circle-stroke-color":"#fff","circle-stroke-width":2}});
-      m.addLayer({id:"cluster-count",type:"symbol",source:"train-points",filter:["has","point_count"],
+      m.addLayer({id:"cluster-count",type:"symbol",source:"train-points",maxzoom:7.3,filter:["has","point_count"],
         layout:{"text-field":["get","point_count_abbreviated"],"text-size":12},paint:{"text-color":"#fff"}});
-      for(const kind of ["av","intercity","regionale"] as const)
-        for(const [name,fill] of [["green","#087d69"],["amber","#c88922"],["red","#cb534a"],["gray","#8b9692"]])
-          m.addImage(`train-${kind}-${name}`,trainIcon(fill,kind),{pixelRatio:2});
+      paintMap(m,PALETTE[themeRef.current]);
       m.addSource("moving-trains",{type:"geojson",data:empty as never});
       m.addLayer({id:"selected-train-halo",type:"circle",source:"moving-trains",minzoom:7.3,filter:["==",["get","selected"],1],
         paint:{"circle-color":"#ffffff","circle-radius":23,"circle-opacity":0.65,"circle-stroke-color":"#0a7966","circle-stroke-width":1.5}});
       m.addLayer({id:"train",type:"symbol",source:"moving-trains",minzoom:7.3,
-        layout:{"icon-image":["get","icon"],"icon-size":["interpolate",["linear"],["zoom"],7.3,0.65,10,0.88,13,1.1],
+        layout:{"icon-image":["get","icon"],"icon-size":["interpolate",["linear"],["zoom"],7.3,0.62,10,0.85,13,1.15],
           "icon-rotate":["get","bearing"],"icon-rotation-alignment":"map","icon-allow-overlap":true},
-        paint:{"icon-opacity":["case",["==",["get","kind"],"stale"],0.5,1]}});
+        paint:{"icon-opacity":["case",["==",["get","arrived"],1],0.55,["==",["get","kind"],"stale"],0.5,1]}});
       m.addLayer({id:"train-3d-hit",type:"circle",source:"moving-trains",minzoom:7.3,
         paint:{"circle-radius":["case",["==",["get","selected"],1],34,19],"circle-color":"#ffffff","circle-opacity":0.01}});
       const scene=new THREE.Scene();
-      scene.add(new THREE.HemisphereLight(0xffffff,0x638476,2.1));
-      const light=new THREE.DirectionalLight(0xffffff,2);
-      light.position.set(-3,4,7);scene.add(light);
+      // Mercator space is Z-up; light intensities are physical (×π vs the legacy model).
+      const sky=new THREE.HemisphereLight(0xffffff,0xa3a8b0,3.4);sky.position.set(0,0,1);scene.add(sky);
+      const light=new THREE.DirectionalLight(0xffffff,4.2);
+      light.position.set(-0.4,0.6,1);scene.add(light);
       const camera=new THREE.Camera();
       let renderer:THREE.WebGLRenderer|null=null;
       const models=new Map<string,THREE.Group>();
@@ -202,18 +244,23 @@ export default function RailMap({trains,stations,network,incidents,selected,deta
         if(m.getPitch()<30||m.getZoom()<8.5)return;
         const wanted=new Set<string>();
         const trainById=new Map(trainsRef.current.map(t=>[t.id,t]));
+        const view=m.getBounds();let built=0;
         for(const feature of data.features as Array<{properties:{id:string;bearing:number;selected:number;kind:string};geometry:{coordinates:[number,number]}}>) {
           const t=trainById.get(feature.properties.id);
           if(!t)continue;
+          // Only trains in view get a model (max 80): hundreds of live trains would waste GPU time.
+          if(!feature.properties.selected&&(!view.contains(feature.geometry.coordinates)||built>=80))continue;
+          built++;
           const id=t.id;wanted.add(id);
           let model=models.get(id);
-          const variant=`${family(t)}-${color(t)}`;
+          const cars=feature.properties.selected?2:1,variant=`${livery(t)}-${color(t)}-${cars}`;
           if(model&&model.userData.variant!==variant){scene.remove(model);disposeTrainModel(model);models.delete(id);model=undefined;}
-          if(!model){model=createTrainModel(family(t),color(t));model.userData.variant=variant;models.set(id,model);scene.add(model);}
+          if(!model){model=createTrainModel(livery(t),color(t),{detail:"low",flat:true,cars});model.userData.variant=variant;models.set(id,model);scene.add(model);}
           const [lon,lat]=feature.geometry.coordinates;
           const merc=maplibregl.MercatorCoordinate.fromLngLat([lon,lat],0);
           const metersPerPixel=78271.5*Math.cos(lat*Math.PI/180)/Math.pow(2,m.getZoom());
-          const visualMeters=Math.max(30,Math.min(6000,metersPerPixel*(feature.properties.selected?60:32)));
+          // Real length below ~1.5 km of screen scale, otherwise a readable fixed on-screen size.
+          const visualMeters=Math.max(model.userData.length,Math.min(8000,metersPerPixel*(feature.properties.selected?150:70)));
           const scale=merc.meterInMercatorCoordinateUnits()*visualMeters/(model.userData.length??3);
           model.position.set(merc.x,merc.y,merc.z+scale*0.08);
           model.scale.set(scale,-scale,scale);
@@ -277,6 +324,7 @@ export default function RailMap({trains,stations,network,incidents,selected,deta
       (m.getSource("network") as GeoJSONSource).setData(networkRef.current as never);
       (m.getSource("incident-lines") as GeoJSONSource).setData(incidentsRef.current as never);
       showDetail(m,detailRef.current,selectedRef.current,trainsRef.current);
+      paintMap(m,PALETTE[themeRef.current]);
     });
     return ()=>{cityMarkers.current.forEach(x=>x.marker.remove());cityMarkers.current=[];modelUpdate.current=()=>{};m.remove();map.current=null};
   },[]);
@@ -303,6 +351,7 @@ export default function RailMap({trains,stations,network,incidents,selected,deta
     const positions=trainsGeojson(trains,next,now,selected,detail,hiddenIds(stations),railIndexRef.current);
     (m.getSource("moving-trains") as GeoJSONSource)?.setData(positions as never);modelUpdate.current(positions);
   },[trains,selected,detail,stations]);
+  useEffect(()=>{const m=map.current;if(m?.getLayer("train"))paintMap(m,PALETTE[theme])},[theme]);
   useEffect(()=>{const m=map.current;if(m?.getSource("busy-stations"))(m.getSource("busy-stations") as GeoJSONSource).setData(stationData(stations) as never)},[stations]);
   useEffect(()=>{const timer=setInterval(()=>{const m=map.current;if(!m?.getSource("moving-trains")||m.getZoom()<7.3||document.hidden||window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
     const positions=trainsGeojson(trainsRef.current,motionRef.current,performance.now(),selectedRef.current,detailRef.current,hiddenIds(stationsRef.current),railIndexRef.current);
@@ -316,5 +365,9 @@ export default function RailMap({trains,stations,network,incidents,selected,deta
   },[detail,selected]);
   const toggle3d=()=>{const m=map.current;if(!m)return;const next=m.getPitch()<30;setIs3d(next);
     m.easeTo({pitch:next?55:0,zoom:next?Math.max(m.getZoom(),9):m.getZoom(),duration:650});};
-  return <><div ref={div} className="map-canvas" aria-label="Mappa ferroviaria italiana"/><button type="button" className={`map-3d-toggle ${is3d?"active":""}`} aria-pressed={is3d} onClick={toggle3d}>{is3d?"2D":"3D"}<span>{is3d?"Vista piatta":"Inclina mappa"}</span></button></>;
+  return <><div ref={div} className="map-canvas" aria-label="Mappa ferroviaria italiana"/>
+    <div className="map-3d-toggle float" role="group" aria-label="Vista mappa">
+      {(["2D","3D"] as const).map(v=>{const active=(v==="3D")===is3d;return <button key={v} type="button" aria-pressed={active} className={active?"active":""} onClick={()=>{if(!active)toggle3d()}} title={v==="3D"?"Inclina la mappa e mostra i treni in 3D":"Vista piatta"}>
+        {active&&<motion.span layoutId="map-view" className="tab-pill" transition={{type:"spring",bounce:0,duration:.35}}/>}<span style={{position:"relative"}}>{v}</span></button>})}
+    </div></>;
 }

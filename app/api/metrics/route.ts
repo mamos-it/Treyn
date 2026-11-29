@@ -1,6 +1,8 @@
 import { pool, errorResponse } from "@/lib/db";
+import { isDemo, demoMetrics } from "@/lib/demo";
 export const dynamic = "force-dynamic";
 export async function GET() {
+  if (isDemo()) return Response.json(demoMetrics());
   try {
     const [live,historical] = await Promise.all([
       pool.query(`SELECT count(*)::int AS observed,

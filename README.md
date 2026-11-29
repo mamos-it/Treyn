@@ -1,6 +1,6 @@
 # Treyn
 
-Dashboard Ferrovia Live per osservare le corse ferroviarie disponibili in Italia, i ritardi e gli avvisi sulla circolazione. Le posizioni dei feed Trenitalia e Italo sono **stime**: la mappa mostra provenienza, ora del dato e incertezza indicativa.
+Treyn è una mappa live per osservare le corse ferroviarie disponibili in Italia, i ritardi e gli avvisi sulla circolazione. Le posizioni dei feed Trenitalia e Italo sono **stime**: la mappa mostra provenienza, ora del dato e incertezza indicativa.
 
 ## Avvio rapido
 
@@ -14,6 +14,8 @@ docker compose up --build -d
 ```
 
 Apri <http://localhost:3000>. Il primo caricamento degli orari GTFS può richiedere alcuni minuti; le corse live iniziano ad apparire anche durante l'importazione. `docker compose logs -f collector` mostra l'avanzamento. I dati e lo storico sono nel volume Docker `rail-dashboard_rail_db`.
+
+Per lavorare sull'interfaccia senza database: `npm ci` e `npm run dev:demo`. La modalità demo (`TREYN_DEMO=1`) serve dati sintetici plausibili da `lib/demo.ts`; non usarla in produzione. Il tema chiaro/scuro segue il sistema e si cambia dal pulsante in alto a destra.
 
 Per lo sviluppo senza container applicativi: `docker compose up -d db`, `npm ci`, `npm run collector` e, in un altro terminale, `npm run dev`. Il database usa la porta 5432, la web app la 3000.
 

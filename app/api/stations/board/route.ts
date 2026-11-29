@@ -1,8 +1,10 @@
 import {pool,errorResponse} from "@/lib/db";
+import { isDemo, demoBoard } from "@/lib/demo";
 
 export const dynamic="force-dynamic";
 
 export async function GET(request:Request){
+  if (isDemo()) { const u=new URL(request.url); return Response.json({trains:demoBoard(Number(u.searchParams.get("lon")),Number(u.searchParams.get("lat")))}); }
   try{
     const u=new URL(request.url),lon=Number(u.searchParams.get("lon")),lat=Number(u.searchParams.get("lat"));
     if(!Number.isFinite(lon)||!Number.isFinite(lat)||lon<6||lon>20||lat<35||lat>48)

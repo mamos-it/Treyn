@@ -1,9 +1,12 @@
 import { pool, errorResponse } from "@/lib/db";
+import { isDemo, demoDetail } from "@/lib/demo";
 import { splitLongGaps } from "@/lib/geometry";
 import {plannedPreviousSegmentAverage} from "@/lib/speed";
+import {isCoarseShape,routeThroughStops} from "@/lib/rail-route";
 export const dynamic = "force-dynamic";
 
 export async function GET(_request: Request, ctx: {params:Promise<{id:string}>}) {
+  if (isDemo()) { const d=demoDetail((await ctx.params).id); return d?Response.json(d):Response.json({error:"Treno non trovato"},{status:404}); }
   try {
     const {id} = await ctx.params;
     const {rows} = await pool.query(`
@@ -27,6 +30,17 @@ export async function GET(_request: Request, ctx: {params:Promise<{id:string}>})
     } else if(detail.speed_kmh==null){
       const speed=plannedPreviousSegmentAverage(detail.stops,detail.progress_fraction);
       if(speed!==null){detail.speed_kmh=speed;detail.speed_kind="planned_previous_segment_average"}
+    }
+    // GTFS shapes that are just stop-to-stop straight lines get re-drawn along the rail network.
+    // progress_fraction stays computed on the original shape; only the drawn geometry changes.
+    if(detail.route?.type==="LineString"&&isCoarseShape(detail.route.coordinates)){
+      const stops=(detail.stops as Array<{id?:string}>|null)??[];
+      const ids=stops.map(s=>s.id).filter((x):x is string=>Boolean(x));
+      const {rows:coords}=ids.length?await pool.query(`SELECT id,ST_X(geom) AS lon,ST_Y(geom) AS lat FROM stations WHERE source_id=$1 AND id=ANY($2::text[]) AND geom IS NOT NULL`,[detail.operator,ids]):{rows:[]};
+      const byId=new Map(coords.map((r:{id:string;lon:number;lat:number})=>[r.id,[r.lon,r.lat] as [number,number]]));
+      const points=ids.map(id=>byId.get(id)).filter((p):p is [number,number]=>Boolean(p));
+      const source=points.length>=2?points:detail.route.coordinates as [number,number][];
+      try{const routed=routeThroughStops(source);if(routed.matched>0)detail.route={type:"LineString",coordinates:routed.coordinates}}catch{}
     }
     if(detail.route)detail.route=splitLongGaps(detail.route);
     return Response.json(detail,{headers:{"Cache-Control":"no-store"}});

@@ -103,6 +103,9 @@ export async function importRealtime(pool:Pool,source:RailSource) {
     const delays=(update?.stopTimeUpdate??[]).map(s=>s.departure?.delay??s.arrival?.delay).filter((x):x is number=>typeof x==="number");
     const delay=typeof update?.delay==="number"?update.delay:(delays.length?delays[delays.length-1]:null);
     const canceled=update?.trip?.scheduleRelationship==="CANCELED";
+    // Arrived: the final stop has a real arrival time in the past. Kept visible for a while (see /api/trains).
+    const finalArrival=Number(stops.at(-1)?.arrivalTime||0);
+    const arrived=!canceled&&finalArrival>0&&finalArrival<=nowSeconds;
     const passedSequence=vehicle?.currentStopSequence??stops.filter(s=>{
       const time=Number(s.departureTime||s.arrivalTime);return time>0&&time<=nowSeconds;
     }).at(-1)?.sequence;
@@ -114,7 +117,7 @@ export async function importRealtime(pool:Pool,source:RailSource) {
       trainNumber:scheduled?.train_number||vehicle?.vehicle?.label?.match(/\d+/)?.[0]||vehicle?.vehicle?.id||"",
       category:scheduled?.category||vehicle?.vehicle?.label?.replace(/\d+/g,"").trim()||"Treno",
       origin:scheduled?.origin||stops[0]?.name||"",destination:scheduled?.destination||stops.at(-1)?.name||"",
-      delaySeconds:delay,status:canceled?"canceled":vehicle?.currentStatus==="STOPPED_AT"?"stopped":"running",
+      delaySeconds:delay,status:canceled?"canceled":arrived?"arrived":vehicle?.currentStatus==="STOPPED_AT"?"stopped":"running",
       positionKind:hasPosition?source.positionKind:"estimated",confidence:!hasPosition?"low":age<=120?"medium":age<=600?"low":"stale",
       uncertaintyMeters:fallback?Math.min(20000,Math.max(1500,Math.round(fallback.segmentMeters*.25))):
         source.positionKind==="measured"?Math.min(2000,100+Math.max(0,age)*10):Math.min(10000,600+Math.max(0,age)*25),
@@ -140,12 +143,19 @@ export async function importRealtime(pool:Pool,source:RailSource) {
       ON CONFLICT(id) DO UPDATE SET train_number=EXCLUDED.train_number,category=EXCLUDED.category,
         origin=EXCLUDED.origin,destination=EXCLUDED.destination,delay_seconds=EXCLUDED.delay_seconds,
         status=EXCLUDED.status,position_kind=EXCLUDED.position_kind,confidence=EXCLUDED.confidence,
-        observed_at=EXCLUDED.observed_at,position=EXCLUDED.position,uncertainty_m=EXCLUDED.uncertainty_m,bearing=EXCLUDED.bearing,
+        observed_at=EXCLUDED.observed_at,
+        -- an arrived train often drops its GPS fix: keep the last known position instead of erasing it
+        position=COALESCE(EXCLUDED.position,CASE WHEN EXCLUDED.status='arrived' THEN COALESCE(live_trains.position,
+          (SELECT st.geom FROM stations st WHERE st.source_id=live_trains.source_id AND st.id=EXCLUDED.stops->-1->>'id')) END),uncertainty_m=EXCLUDED.uncertainty_m,bearing=EXCLUDED.bearing,
         speed_kmh=EXCLUDED.speed_kmh,
         speed_kind=EXCLUDED.speed_kind,
         stops=EXCLUDED.stops,
         shape_id=EXCLUDED.shape_id,updated_at=now()
       WHERE EXCLUDED.observed_at>=live_trains.observed_at`,[JSON.stringify(entries)]);
+    // Trains that left the feed after their scheduled final arrival are marked arrived, not left "running".
+    await pool.query(`UPDATE live_trains SET status='arrived',updated_at=now()
+      WHERE source_id=$1 AND status IN ('running','stopped') AND NOT (trip_id=ANY($2::text[]))
+        AND COALESCE((stops->-1->>'arrivalTime')::numeric,0) BETWEEN 1 AND extract(epoch FROM now())`,[source.id,tripIds]);
     await pool.query(`INSERT INTO train_snapshots(train_id,observed_at,source_id,delay_seconds,position,status)
       SELECT id,observed_at,source_id,delay_seconds,position,status FROM live_trains
       WHERE source_id=$1 AND observed_at>now()-interval '10 minutes'

@@ -1,8 +1,10 @@
 import {pool,validBbox,errorResponse} from "@/lib/db";
+import { isDemo, demoStations } from "@/lib/demo";
 
 export const dynamic="force-dynamic";
 
 export async function GET(request:Request){
+  if (isDemo()) return Response.json({stations:demoStations()});
   try{
     const bbox=validBbox(new URL(request.url).searchParams.get("bbox"));
     if(!bbox)return Response.json({stations:[]});

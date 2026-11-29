@@ -6,3 +6,4 @@ node_modules/
 *.log
 .serena/
 AGENTS.md
+.claude/

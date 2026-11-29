@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     const bbox = validBbox(u.searchParams.get("bbox")) ?? [6,35,19,48];
     const zoom = Math.max(4,Math.min(15,Number(u.searchParams.get("zoom") ?? 6)));
     if(zoom<6)return Response.json({type:"FeatureCollection",features:[]},{headers:{"Cache-Control":"public, max-age=180"}});
-    if(zoom<9){
+    if(zoom<9||process.env.TREYN_DEMO==="1"){
       const overview=await readFile(join(process.cwd(),"public/data/rail-overview.geojson"),"utf8");
       return new Response(overview,{headers:{"Content-Type":"application/geo+json","Cache-Control":"public, max-age=3600"}});
     }
