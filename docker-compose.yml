@@ -1,0 +1,69 @@
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    platform: linux/amd64
+    environment:
+      POSTGRES_USER: rail
+      POSTGRES_PASSWORD: rail
+      POSTGRES_DB: rail
+    ports:
+      - "5432:5432"
+    volumes:
+      - rail_db:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rail -d rail"]
+      interval: 5s
+      retries: 20
+  collector:
+    build: .
+    command: npm run collector
+    environment:
+      DATABASE_URL: postgres://rail:rail@db:5432/rail
+      BUSONE_CLIENT: "${BUSONE_CLIENT:-Rail Dashboard personal prototype (contact: local-user)}"
+      BUSONE_USE: personal
+      RAIL_OPERATORS: ${RAIL_OPERATORS:-trenitalia,italo,sta}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    environment:
+      DATABASE_URL: postgres://rail:rail@db:5432/rail
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  osm-import:
+    profiles: ["import"]
+    build:
+      context: .
+      dockerfile: Dockerfile.osm
+    environment:
+      DATABASE_URL: postgres://rail:rail@db:5432/rail
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    command: /app/import_switches.py /data/italy-latest.osm.pbf
+  osm-network:
+    profiles: ["import"]
+    build:
+      context: .
+      dockerfile: Dockerfile.osm
+    environment:
+      DATABASE_URL: postgres://rail:rail@db:5432/rail
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    command: /app/import_network.py /data/italy-latest.osm.pbf
+volumes:
+  rail_db:
