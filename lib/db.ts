@@ -1,8 +1,11 @@
 import { Pool } from "pg";
+import { sslFor } from "./db-ssl";
 
 const globalPool = globalThis as typeof globalThis & { railPool?: Pool };
+const url = process.env.DATABASE_URL ?? "postgres://rail:rail@localhost:5432/rail";
 export const pool = globalPool.railPool ?? new Pool({
-  connectionString: process.env.DATABASE_URL ?? "postgres://rail:rail@localhost:5432/rail",
+  connectionString: url,
+  ssl: sslFor(url),
   max: 10,
 });
 if (process.env.NODE_ENV !== "production") globalPool.railPool = pool;

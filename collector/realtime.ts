@@ -160,6 +160,11 @@ export async function importRealtime(pool:Pool,source:RailSource) {
       SELECT id,observed_at,source_id,delay_seconds,position,status FROM live_trains
       WHERE source_id=$1 AND observed_at>now()-interval '10 minutes'
       ON CONFLICT DO NOTHING`,[source.id]);
+    // One row per train per day: what the 30-day delay chart needs, at a fraction of the size of snapshots.
+    await pool.query(`INSERT INTO daily_trains(day,train_id,source_id,delay_sum,samples)
+      SELECT (observed_at AT TIME ZONE 'Europe/Rome')::date,id,source_id,COALESCE(delay_seconds,0),1 FROM live_trains
+      WHERE source_id=$1 AND observed_at>now()-interval '2 minutes' AND delay_seconds IS NOT NULL AND status<>'canceled'
+      ON CONFLICT(day,train_id) DO UPDATE SET delay_sum=daily_trains.delay_sum+EXCLUDED.delay_sum,samples=daily_trains.samples+1`,[source.id]);
     // Feed positions may themselves be inferred. This is only a recent average along the
     // scheduled shape, and only when both samples plausibly belong to that same route.
     await pool.query(`WITH samples AS (

@@ -120,3 +120,13 @@ CREATE TABLE IF NOT EXISTS junctions (
   PRIMARY KEY(source_id,name,kind)
 );
 CREATE INDEX IF NOT EXISTS junctions_geom_idx ON junctions USING gist(geom);
+
+-- Daily per-train delay totals for the 30-day chart (compact: one row per train per day).
+CREATE TABLE IF NOT EXISTS daily_trains (
+  day date NOT NULL,
+  train_id text NOT NULL,
+  source_id text NOT NULL,
+  delay_sum bigint NOT NULL DEFAULT 0,
+  samples integer NOT NULL DEFAULT 0,
+  PRIMARY KEY(day,train_id)
+);

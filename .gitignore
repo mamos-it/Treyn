@@ -7,3 +7,7 @@ node_modules/
 .serena/
 AGENTS.md
 .claude/
+.vercel
+.vercel-cli/
+supabase/.temp/
+.env.tmp

@@ -12,10 +12,9 @@ export async function GET() {
         count(*) FILTER (WHERE status<>'canceled' AND delay_seconds > 900)::int AS delayed_15_plus,
         count(*) FILTER (WHERE status='canceled')::int AS canceled
         FROM live_trains WHERE observed_at > now()-interval '10 minutes'`),
-      pool.query(`SELECT date_trunc('day',observed_at AT TIME ZONE 'Europe/Rome')::date AS day,
-        count(DISTINCT train_id)::int AS observed,
-        round(avg(delay_seconds)/60.0,1) AS average_delay_minutes
-        FROM train_snapshots WHERE observed_at > now()-interval '30 days'
+      pool.query(`SELECT day,count(*)::int AS observed,
+        round(sum(delay_sum)::numeric/nullif(sum(samples),0)/60.0,1) AS average_delay_minutes
+        FROM daily_trains WHERE day > (now() AT TIME ZONE 'Europe/Rome')::date - 30
         GROUP BY 1 ORDER BY 1 DESC LIMIT 30`)
     ]);
     return Response.json({live:live.rows[0],history:historical.rows},{headers:{"Cache-Control":"no-store"}});

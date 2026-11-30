@@ -1,10 +1,12 @@
+import {sslFor} from "../lib/db-ssl";
 import { Pool } from "pg";
 import { sources } from "./sources";
 import { importGtfs } from "./gtfs";
 import { importRealtime } from "./realtime";
 import { importIncidents } from "./incidents";
 
-const pool=new Pool({connectionString:process.env.DATABASE_URL??"postgres://rail:rail@localhost:5432/rail",max:5});
+const databaseUrl=process.env.DATABASE_URL??"postgres://rail:rail@localhost:5432/rail";
+const pool=new Pool({connectionString:databaseUrl,ssl:sslFor(databaseUrl),max:5});
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 
 async function staticLoop() {
@@ -47,8 +49,11 @@ async function incidentLoop() {
 
 async function cleanupLoop() {
   while(true) {
-    await pool.query("DELETE FROM train_snapshots WHERE observed_at < now()-interval '30 days'");
-    await sleep(24*60*60*1000);
+    // Snapshots only feed the recent-speed estimate (10 min window): keep a few hours, so the
+    // database stays small enough for a free hosted Postgres. Daily history lives in daily_trains.
+    await pool.query("DELETE FROM train_snapshots WHERE observed_at < now()-interval '3 hours'");
+    await pool.query("DELETE FROM daily_trains WHERE day < (now() AT TIME ZONE 'Europe/Rome')::date - 31");
+    await sleep(15*60*1000);
   }
 }
 

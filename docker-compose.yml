@@ -19,7 +19,8 @@ services:
     build: .
     command: npm run collector
     environment:
-      DATABASE_URL: postgres://rail:rail@db:5432/rail
+      # Set COLLECTOR_DATABASE_URL in .env to write to a hosted database (e.g. Supabase) instead of the local one.
+      DATABASE_URL: ${COLLECTOR_DATABASE_URL:-postgres://rail:rail@db:5432/rail}
       BUSONE_CLIENT: "${BUSONE_CLIENT:-Rail Dashboard personal prototype (contact: local-user)}"
       BUSONE_USE: personal
       RAIL_OPERATORS: ${RAIL_OPERATORS:-trenitalia,italo,sta}
