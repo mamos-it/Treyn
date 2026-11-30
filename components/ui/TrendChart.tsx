@@ -52,7 +52,8 @@ export default function TrendChart({ data, unit = "min" }: { data: TrendPoint[];
     setHover(Math.max(0, Math.min(data.length - 1, i)));
   };
   const h = hover !== null ? g.pts[hover] : null;
-  const labelIdx = [0, Math.floor((data.length - 1) / 2), data.length - 1];
+  // First, middle and last day, without duplicates when there are only a few days.
+  const labelIdx = [...new Set([0, Math.floor((data.length - 1) / 2), data.length - 1])];
 
   return <div className="chart">
     <svg ref={ref} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Ritardo medio giornaliero, media ${g.avg.toFixed(1)} ${unit}`}
@@ -66,7 +67,7 @@ export default function TrendChart({ data, unit = "min" }: { data: TrendPoint[];
       <g className="grid">{g.ticks.map(t => <line key={t} x1={PAD.l} x2={W - PAD.r} y1={g.y(t)} y2={g.y(t)} />)}</g>
       <g className="axis">
         {g.ticks.map(t => <text key={t} x={PAD.l - 6} y={g.y(t) + 3} textAnchor="end">{t}</text>)}
-        {labelIdx.map((i, k) => <text key={i} x={g.x(i)} y={H - 4} textAnchor={k === 0 ? "start" : k === 2 ? "end" : "middle"}>{dayLabel(data[i].day)}</text>)}
+        {labelIdx.map(i => <text key={i} x={g.x(i)} y={H - 4} textAnchor={i === 0 ? "start" : i === data.length - 1 ? "end" : "middle"}>{dayLabel(data[i].day)}</text>)}
       </g>
       <motion.path className="area" d={g.area} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: .6, delay: .3 }} />
       <line className="avg" x1={PAD.l} x2={W - PAD.r} y1={g.y(g.avg)} y2={g.y(g.avg)} />
