@@ -4,7 +4,15 @@ import { GeistMono } from "geist/font/mono";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./globals.css";
 
-export const metadata:Metadata={title:"Treyn — Treni in Italia, in tempo reale",description:"Mappa live dei treni in Italia: posizioni stimate, ritardi e avvisi RFI"};
+const title="Treyn — Treni in Italia, in tempo reale";
+const description="Mappa live dei treni in Italia: posizioni stimate, ritardi e avvisi RFI";
+// Share images come from app/opengraph-image.png and app/twitter-image.png (Next file conventions).
+export const metadata:Metadata={
+  metadataBase:new URL(process.env.NEXT_PUBLIC_SITE_URL??"https://treyn.vercel.app"),
+  title,description,applicationName:"Treyn",
+  openGraph:{type:"website",siteName:"Treyn",locale:"it_IT",url:"/",title,description},
+  twitter:{card:"summary_large_image",title,description},
+};
 export const viewport:Viewport={themeColor:[{media:"(prefers-color-scheme: light)",color:"#fcfcfb"},{media:"(prefers-color-scheme: dark)",color:"#0b0c0f"}]};
 
 // Applies the saved (or system) theme before first paint, so there is no flash.
